@@ -117,10 +117,16 @@ fn cycle(premier: bool) {
     }
     if reg.pilotes && maintenant.saturating_sub(etat.t_recherche_pilotes) >= 12 * 3600 {
         etat.t_recherche_pilotes = maintenant;
-        let absents = chercher_pilotes().recommandes_absents();
+        let pilotes = chercher_pilotes();
+        let absents = pilotes.recommandes_absents();
         let nouveaux = absents.iter().any(|(_, p)| !etat.pilotes_signales.contains(p));
         if !absents.is_empty() && (nouveaux || maintenant.saturating_sub(etat.t_pilotes) >= 7 * 86400) {
             annonce.pilotes = absents;
+        }
+        let recents = pilotes.recommandes_plus_recents();
+        let nouveaux = recents.iter().any(|(_, _, p)| !etat.recents_signales.contains(p));
+        if !recents.is_empty() && (nouveaux || maintenant.saturating_sub(etat.t_recents) >= 7 * 86400) {
+            annonce.pilotes_recents = recents;
         }
     }
     if let Some(nv) = &r.nouvelle_version {
@@ -130,8 +136,8 @@ fn cycle(premier: bool) {
             etat.t_version = maintenant;
         }
     }
-    journal(&format!("recherche : {} mise(s) à jour, {} à signaler, {} pilote(s)", r.majs.len(), annonce.nombre, annonce.pilotes.len()));
-    if annonce.nombre > 0 || !annonce.pilotes.is_empty() || annonce.version.is_some() {
+    journal(&format!("recherche : {} mise(s) à jour, {} à signaler, {} pilote(s), {} plus récent(s)", r.majs.len(), annonce.nombre, annonce.pilotes.len(), annonce.pilotes_recents.len()));
+    if annonce.nombre > 0 || !annonce.pilotes.is_empty() || !annonce.pilotes_recents.is_empty() || annonce.version.is_some() {
         if annonce.nombre > 0 {
             etat.signales = cles;
             etat.t_signal = maintenant;
@@ -139,6 +145,10 @@ fn cycle(premier: bool) {
         if !annonce.pilotes.is_empty() {
             etat.pilotes_signales = annonce.pilotes.iter().map(|(_, p)| p.clone()).collect();
             etat.t_pilotes = maintenant;
+        }
+        if !annonce.pilotes_recents.is_empty() {
+            etat.recents_signales = annonce.pilotes_recents.iter().map(|(_, _, p)| p.clone()).collect();
+            etat.t_recents = maintenant;
         }
         etat.enregistrer();
         let f = dossier_cache().join("bulle.json");

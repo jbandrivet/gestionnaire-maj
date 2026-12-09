@@ -8,7 +8,7 @@ Mises à jour et pilotes au look Ubuntu « Human » de 2008, écrit en Rust (egu
 
 Téléchargez le fichier `.deb` de la [dernière version](https://github.com/jbandrivet/gestionnaire-maj/releases/latest), puis :
 
-    sudo apt install ./gestionnaire-maj_1.4.0_amd64.deb
+    sudo apt install ./gestionnaire-maj_1.4.1_amd64.deb
 
 Puis : menu des applications → **Gestionnaire de mises à jour**.
 
@@ -20,6 +20,8 @@ Puis : menu des applications → **Gestionnaire de mises à jour**.
   mises à jour » demande le mot de passe une fois, puis montre l'avancement.
 - **Pilotes** : pilotes recommandés pour le matériel (via `ubuntu-drivers`),
   bouton Activer / Désactiver, et tableau du matériel avec le pilote utilisé.
+  La bulle prévient aussi quand Ubuntu recommande une branche plus récente
+  que le pilote en service (nvidia-driver-570 → nvidia-driver-580).
 - **Mise à niveau** (onglet) : version installée et fin de sa prise en charge,
   choix des versions proposées (LTS seulement — réglé par défaut à l'installation —,
   toutes, jamais, plus en option

@@ -12,6 +12,9 @@ pub struct Annonce {
     pub taille: u64,
     /// (composant, paquet du pilote)
     pub pilotes: Vec<(String, String)>,
+    /// (composant, pilote en service, pilote plus récent recommandé)
+    #[serde(default)]
+    pub pilotes_recents: Vec<(String, String, String)>,
     /// Nouvelle version d'Ubuntu (« Ubuntu 27.04 « Tenacious T-Rex » »)
     #[serde(default)]
     pub version: Option<String>,
@@ -26,10 +29,13 @@ impl Annonce {
             securite: r.majs.iter().filter(|m| m.groupe == Groupe::Securite).count(),
             taille: r.majs.iter().filter(|m| m.groupe.coche_defaut(reg.progressives)).map(|m| m.taille).sum(),
             pilotes: Vec::new(),
+            pilotes_recents: Vec::new(),
             version: r.nouvelle_version.as_ref().map(|v| v.titre()),
         };
         if reg.pilotes {
-            a.pilotes = chercher_pilotes().recommandes_absents();
+            let p = chercher_pilotes();
+            a.pilotes = p.recommandes_absents();
+            a.pilotes_recents = p.recommandes_plus_recents();
         }
         a
     }
@@ -54,6 +60,9 @@ impl Bulle {
         }
         if !self.annonce.pilotes.is_empty() {
             h += 40.0 + 18.0 * self.annonce.pilotes.len().min(3) as f32;
+        }
+        if !self.annonce.pilotes_recents.is_empty() {
+            h += 40.0 + 36.0 * self.annonce.pilotes_recents.len().min(3) as f32;
         }
         h
     }
@@ -144,6 +153,22 @@ impl Bulle {
                 });
                 ui.add_space(6.0);
             }
+            if !a.pilotes_recents.is_empty() {
+                ui.horizontal(|ui| {
+                    theme::icone(ui, Icone::Pilote, 32.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Un pilote plus récent est recommandé :").font(theme::police_gras(13.0)));
+                        for (nom, actuel, nouveau) in a.pilotes_recents.iter().take(3) {
+                            for (texte, couleur) in [(format!("{actuel} → {nouveau}"), TEXTE), (nom.clone(), GRIS)] {
+                                let g = theme::texte_coupe(ui.painter(), &texte, theme::police(12.0), couleur, LARGEUR - 90.0);
+                                let (r, _) = ui.allocate_exact_size(vec2(LARGEUR - 90.0, 16.0), Sense::hover());
+                                ui.painter().galley(r.left_top(), g, couleur);
+                            }
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
             ui.add_space(4.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let ctx = ui.ctx().clone();
@@ -207,7 +232,7 @@ pub fn lancer(fichier: Option<&String>) -> eframe::Result {
         Some(f) => std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
         None => Annonce::depuis_recherche(),
     };
-    if annonce.nombre == 0 && annonce.pilotes.is_empty() && annonce.version.is_none() {
+    if annonce.nombre == 0 && annonce.pilotes.is_empty() && annonce.pilotes_recents.is_empty() && annonce.version.is_none() {
         println!("Rien à signaler : l'ordinateur est à jour.");
         return Ok(());
     }

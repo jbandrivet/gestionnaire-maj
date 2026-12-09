@@ -882,7 +882,14 @@ impl Appli {
             ),
             Some(p) => {
                 let manque = p.recommandes_absents();
-                if manque.is_empty() {
+                let recents = p.recommandes_plus_recents();
+                if manque.is_empty() && !recents.is_empty() {
+                    let (_, actuel, nouveau) = &recents[0];
+                    (
+                        "Un pilote plus récent est recommandé".into(),
+                        format!("Vous utilisez {actuel} ; Ubuntu recommande maintenant {nouveau}. Choisissez-le dans la liste puis « Activer ». Un redémarrage sera nécessaire."),
+                    )
+                } else if manque.is_empty() {
                     ("Pilotes supplémentaires".into(), "Ces pilotes sont fournis par les fabricants. Ils permettent d'utiliser pleinement le matériel (carte graphique, Wi-Fi…).".into())
                 } else {
                     (

@@ -160,6 +160,9 @@ pub struct EtatVeille {
     pub t_signal: u64,
     pub pilotes_signales: Vec<String>,
     pub t_pilotes: u64,
+    /// Pilotes plus récents déjà signalés (paquets recommandés)
+    pub recents_signales: Vec<String>,
+    pub t_recents: u64,
     pub t_recherche_pilotes: u64,
     pub version_signalee: String,
     pub t_version: u64,
@@ -891,6 +894,36 @@ impl Pilotes {
         }
         v
     }
+
+    /// Pilotes installés pour lesquels Ubuntu recommande maintenant une branche
+    /// plus récente (nvidia-driver-570 en service, nvidia-driver-580 recommandé).
+    /// (composant, paquet en service, paquet recommandé)
+    pub fn recommandes_plus_recents(&self) -> Vec<(String, String, String)> {
+        let mut v = Vec::new();
+        for p in &self.peripheriques {
+            let Some(actuel) = p.pilotes.iter().find(|d| d.installe && !d.integre) else { continue };
+            let Some(n_actuel) = numero_branche(&actuel.paquet) else { continue };
+            // déjà sur une branche aussi récente (variante -open par exemple) : rien à dire
+            if p.pilotes.iter().any(|d| d.installe && numero_branche(&d.paquet).is_some_and(|n| n > n_actuel)) {
+                continue;
+            }
+            let reco = p.pilotes.iter().find(|d| {
+                d.recommande && !d.installe && !d.integre && numero_branche(&d.paquet).is_some_and(|n| n > n_actuel)
+            });
+            if let Some(d) = reco {
+                v.push((p.nom(), actuel.paquet.clone(), d.paquet.clone()));
+            }
+        }
+        v
+    }
+}
+
+/// Numéro de branche d'un pilote : 570 pour « nvidia-driver-570-open ».
+fn numero_branche(paquet: &str) -> Option<u32> {
+    paquet
+        .split('-')
+        .find(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_digit()))
+        .and_then(|m| m.parse().ok())
 }
 
 fn paquets_installes(noms: &[String]) -> HashSet<String> {
@@ -1219,5 +1252,44 @@ mod tests_progressives {
         // un ancien fichier de réglages sans le champ garde le comportement d'avant
         let r: Reglages = serde_json::from_str(r#"{"intervalle_h": 6}"#).unwrap();
         assert!(!r.progressives);
+    }
+}
+
+#[cfg(test)]
+mod tests_pilotes_recents {
+    use super::*;
+
+    fn pil(paquet: &str, recommande: bool, installe: bool) -> Pilote {
+        Pilote { paquet: paquet.into(), libre: false, recommande, integre: false, installe }
+    }
+    fn carte(pilotes: Vec<Pilote>) -> Pilotes {
+        let mut v = pilotes;
+        v.push(Pilote { paquet: "xserver-xorg-video-nouveau".into(), libre: true, recommande: false, integre: true, installe: true });
+        Pilotes { outil: true, peripheriques: vec![Peripherique { vendeur: "NVIDIA".into(), modele: "RTX".into(), pilotes: v }], materiel: vec![] }
+    }
+
+    #[test]
+    fn branche_plus_recente_signalee() {
+        let p = carte(vec![pil("nvidia-driver-570", false, true), pil("nvidia-driver-580", true, false)]);
+        let r = p.recommandes_plus_recents();
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].1.as_str(), r[0].2.as_str()), ("nvidia-driver-570", "nvidia-driver-580"));
+        assert!(p.recommandes_absents().is_empty());
+    }
+
+    #[test]
+    fn rien_si_deja_a_jour_ou_choix_open() {
+        // déjà sur la recommandée
+        assert!(carte(vec![pil("nvidia-driver-580", true, true)]).recommandes_plus_recents().is_empty());
+        // variante -open de la même branche choisie exprès
+        assert!(carte(vec![pil("nvidia-driver-580-open", false, true), pil("nvidia-driver-580", true, false)])
+            .recommandes_plus_recents()
+            .is_empty());
+        // recommandée plus ancienne que celle en service
+        assert!(carte(vec![pil("nvidia-driver-590", false, true), pil("nvidia-driver-580", true, false)])
+            .recommandes_plus_recents()
+            .is_empty());
+        // seul le pilote intégré : c'est le cas « absent », pas « plus récent »
+        assert!(carte(vec![pil("nvidia-driver-580", true, false)]).recommandes_plus_recents().is_empty());
     }
 }
