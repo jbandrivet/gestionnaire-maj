@@ -43,6 +43,8 @@ enum Msg {
     Modifs(String, String),
     Ligne(String),
     FinEtape(i32),
+    /// (choix demandé, réussi)
+    MotDePasse(bool, bool),
 }
 
 struct Etape {
@@ -96,6 +98,8 @@ pub struct Appli {
     // fenêtres
     travail: Option<Travail>,
     reglages_ouverts: bool,
+    /// réglage du mot de passe en attente de confirmation (pkexec)
+    mdp_en_cours: bool,
     a_propos: bool,
     // mise à niveau vers une nouvelle version d'Ubuntu
     confirmer_version: bool,
@@ -137,7 +141,8 @@ impl Appli {
             pilotes_occupe: false,
             sel_pilote: None,
             travail: None,
-            reglages_ouverts: false,
+            reglages_ouverts: std::env::var_os("GMAJ_REGLAGES").is_some(),
+            mdp_en_cours: false,
             a_propos: false,
             confirmer_version: false,
             demande_version: mode == Mode::MiseANiveau,
@@ -295,6 +300,13 @@ impl Appli {
                 }
                 Msg::Ligne(l) => self.ligne_travail(l),
                 Msg::FinEtape(code) => self.fin_etape(code),
+                Msg::MotDePasse(voulu, ok) => {
+                    self.mdp_en_cours = false;
+                    if ok {
+                        self.reglages.sans_mot_de_passe = voulu;
+                        self.reglages.enregistrer();
+                    }
+                }
             }
         }
     }
@@ -493,6 +505,7 @@ impl Appli {
         let snaps_tous: Vec<&Maj> = r.majs.iter().filter(|m| m.groupe == Groupe::Snap).collect();
         let snaps = choisis(&|m| m.groupe == Groupe::Snap);
         let flatpaks = choisis(&|m| m.groupe == Groupe::Flatpak);
+        let appimages = choisis(&|m| m.groupe == Groupe::AppImage);
 
         let mut cmd = en_admin(&[&aide, "maj"]);
         let base = cmd.len();
@@ -524,6 +537,12 @@ impl Appli {
                 c.extend(flatpaks.iter().map(|m| m.nom.clone()));
             }
             etapes.push(Etape { texte: "Mise à jour des applications Flatpak".into(), cmd: c });
+        }
+        for m in &appimages {
+            etapes.push(Etape {
+                texte: format!("Mise à jour de {}", m.nom),
+                cmd: vec![executable().display().to_string(), "--maj-appimage".into(), m.fichier.clone()],
+            });
         }
         self.commencer(
             "Installation des mises à jour",
@@ -678,7 +697,7 @@ impl Appli {
                     theme::dessiner_case(&p, r_case, self.etat_groupe(g), rep_case.hovered());
                     let ic = match g {
                         Groupe::Securite => Icone::Securite,
-                        Groupe::Snap | Groupe::Flatpak => Icone::Snap,
+                        Groupe::Snap | Groupe::Flatpak | Groupe::AppImage => Icone::Snap,
                         Groupe::Progressives => Icone::Info,
                         _ => Icone::Paquet,
                     };
@@ -1163,12 +1182,30 @@ impl Appli {
                 theme::case(ui, &mut self.reglages.snap, "Les applications Snap");
                 theme::case(ui, &mut self.reglages.flatpak, "Les applications Flatpak");
                 theme::case(ui, &mut self.reglages.pilotes, "Les pilotes recommandés pour mon matériel");
+                theme::case(ui, &mut self.reglages.appimage, "Les applications AppImage (Téléchargements, Applications, Bureau…)");
             });
             ui.add_space(10.0);
             ui.label(RichText::new("Mises à jour cochées d'office").font(theme::police_gras(13.0)));
             ui.indent("r4", |ui| {
                 theme::case(ui, &mut self.reglages.progressives, "Cocher aussi les mises à jour progressives");
                 ui.label(RichText::new("Ubuntu les donne d'abord à une partie des ordinateurs, puis à tous si rien ne casse.").color(GRIS).size(11.5));
+            });
+            ui.add_space(10.0);
+            ui.label(RichText::new("Mot de passe").font(theme::police_gras(13.0)));
+            ui.indent("r5", |ui| {
+                let mut v = self.reglages.sans_mot_de_passe;
+                let rep = ui.add_enabled_ui(!self.mdp_en_cours, |ui| {
+                    theme::case(ui, &mut v, "Ne plus demander le mot de passe pour installer les mises à jour et les pilotes")
+                });
+                if rep.inner.changed() {
+                    self.changer_mot_de_passe(v);
+                }
+                let note = if self.mdp_en_cours {
+                    "Confirmez avec votre mot de passe dans la fenêtre qui s'ouvre (une dernière fois)."
+                } else {
+                    "Le mot de passe est demandé une dernière fois pour valider ce choix. Ensuite, tout programme lancé avec votre compte pourra installer ou retirer des logiciels sans vous le demander."
+                };
+                ui.add(egui::Label::new(RichText::new(note).color(GRIS).size(11.5)).wrap());
             });
             ui.add_space(10.0);
             ui.label(RichText::new("Ce logiciel").font(theme::police_gras(13.0)));
@@ -1549,6 +1586,25 @@ impl Appli {
         if fermer {
             self.a_propos = false;
         }
+    }
+
+    /// Pose ou retire la règle polkit qui dispense du mot de passe (via l'aide, en administrateur).
+    fn changer_mot_de_passe(&mut self, voulu: bool) {
+        self.mdp_en_cours = true;
+        let cmd = en_admin(&[&aide().display().to_string(), "sans-mot-de-passe", if voulu { "oui" } else { "non" }]);
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let ok = Command::new(&cmd[0])
+                .args(&cmd[1..])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            let _ = tx.send(Msg::MotDePasse(voulu, ok));
+            ctx.request_repaint();
+        });
     }
 
     fn changer_demarrage(&mut self, actif: bool) {

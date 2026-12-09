@@ -13,6 +13,8 @@
 //!   aide retirer p1 …        (pilotes)
 //!   aide auto-maj            (met à jour le gestionnaire depuis GitHub)
 //!   aide version normal|lts|never   (prévenir des nouvelles versions d'Ubuntu)
+//!   aide sans-mot-de-passe oui|non  (ne plus demander le mot de passe à la
+//!                                    personne qui a lancé pkexec, et à elle seule)
 
 use std::fs;
 use std::io::Write;
@@ -398,6 +400,81 @@ fn regler_prompt(v: &str) -> i32 {
     }
 }
 
+/// Compte de la personne qui a lancé pkexec (jamais un nom passé en argument).
+fn utilisateur_appelant() -> Option<String> {
+    let uid: u32 = match std::env::var("PKEXEC_UID") {
+        Ok(u) => u.parse().ok()?,
+        Err(_) if simulation() => unsafe { libc::getuid() },
+        Err(_) => return None,
+    };
+    if uid == 0 {
+        return None;
+    }
+    let pw = unsafe { libc::getpwuid(uid) };
+    if pw.is_null() {
+        return None;
+    }
+    let nom = unsafe { std::ffi::CStr::from_ptr((*pw).pw_name) }.to_string_lossy().to_string();
+    let valide = !nom.is_empty()
+        && nom.len() <= 32
+        && nom.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && nom.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c));
+    valide.then_some(nom)
+}
+
+/// Règle polkit : l'action « aide » (installer mises à jour et pilotes) est
+/// permise sans mot de passe à cette personne, assise devant l'ordinateur.
+fn regler_mot_de_passe(sans: bool) -> i32 {
+    let Some(nom) = utilisateur_appelant() else {
+        dire("Impossible de savoir qui a fait la demande.");
+        return 1;
+    };
+    let f = format!("/etc/polkit-1/rules.d/49-gestionnaire-maj-{nom}.rules");
+    etape(if sans { "Le mot de passe ne sera plus demandé" } else { "Le mot de passe sera de nouveau demandé" });
+    let regle = format!(
+        "// Écrit par le Gestionnaire de mises à jour (Paramètres, « Ne plus demander le mot de passe »).\n\
+         // Décocher la case retire ce fichier.\n\
+         polkit.addRule(function(action, subject) {{\n\
+         \x20   if (action.id == \"org.gestionnairemaj.aide\" &&\n\
+         \x20       subject.user == \"{nom}\" && subject.local && subject.active) {{\n\
+         \x20       return polkit.Result.YES;\n\
+         \x20   }}\n\
+         }});\n"
+    );
+    if simulation() {
+        dire(&format!("(simulation) {} {f}", if sans { "écriture de" } else { "suppression de" }));
+        if sans {
+            dire(&regle);
+        }
+        return 0;
+    }
+    if !sans {
+        return match fs::remove_file(&f) {
+            Ok(()) => {
+                dire(&format!("{f} supprimé."));
+                0
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => {
+                dire(&format!("Suppression impossible de {f} : {e}"));
+                1
+            }
+        };
+    }
+    let tmp = format!("{f}.tmp");
+    let ok = fs::write(&tmp, regle).is_ok()
+        && fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o644)).is_ok()
+        && fs::rename(&tmp, &f).is_ok();
+    if ok {
+        dire(&format!("{f} écrit."));
+        0
+    } else {
+        let _ = fs::remove_file(&tmp);
+        dire(&format!("Écriture impossible de {f}."));
+        1
+    }
+}
+
 fn verifier(noms: &[String], f: fn(&str) -> bool) {
     for n in noms {
         if !f(n) {
@@ -482,6 +559,14 @@ fn main() {
             code
         }
         Some("auto-maj") => auto_maj(),
+        Some("sans-mot-de-passe") => match args.get(1).map(|s| s.as_str()) {
+            Some("oui") => regler_mot_de_passe(true),
+            Some("non") => regler_mot_de_passe(false),
+            _ => {
+                dire("Valeur refusée (oui ou non).");
+                2
+            }
+        },
         Some("version") => {
             // Réglage « me prévenir d'une nouvelle version d'Ubuntu »
             let v = args.get(1).map(|s| s.as_str()).unwrap_or("");

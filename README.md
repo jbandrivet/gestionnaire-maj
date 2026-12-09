@@ -8,16 +8,25 @@ Mises à jour et pilotes au look Ubuntu « Human » de 2008, écrit en Rust (egu
 
 Téléchargez le fichier `.deb` de la [dernière version](https://github.com/jbandrivet/gestionnaire-maj/releases/latest), puis :
 
-    sudo apt install ./gestionnaire-maj_1.4.1_amd64.deb
+    sudo apt install ./gestionnaire-maj_1.5.0_amd64.deb
 
 Puis : menu des applications → **Gestionnaire de mises à jour**.
 
 ## Ce qu'il fait
 
 - **Mises à jour** : liste classée (sécurité, recommandées, autres sources,
-  progressives, Snap, Flatpak), cases à cocher, taille du téléchargement,
+  progressives, Snap, Flatpak, AppImage), cases à cocher, taille du téléchargement,
   description et liste des modifications de chaque paquet. « Installer les
   mises à jour » demande le mot de passe une fois, puis montre l'avancement.
+- **AppImage** : les AppImage rangées dans Téléchargements, Applications,
+  AppImages, Bureau, `~/.local/bin` ou lancées depuis un raccourci du menu.
+  La nouvelle version est trouvée grâce à l'information de mise à jour écrite
+  dans l'AppImage, ou dans une liste de logiciels connus (Arduino IDE,
+  Raspberry Pi Imager, Session, FreeCAD, Joplin, Obsidian, Stellarium,
+  OrcaSlicer, Cura). Le fichier est téléchargé avec votre compte (sans mot de
+  passe), vérifié par son empreinte quand elle est publiée, l'ancien part à la
+  corbeille et les raccourcis qui le lançaient sont corrigés. Une seule copie
+  par logiciel et par dossier est mise à jour : la plus récente.
 - **Pilotes** : pilotes recommandés pour le matériel (via `ubuntu-drivers`),
   bouton Activer / Désactiver, et tableau du matériel avec le pilote utilisé.
   La bulle prévient aussi quand Ubuntu recommande une branche plus récente
@@ -44,8 +53,9 @@ Puis : menu des applications → **Gestionnaire de mises à jour**.
 ## Réglages
 
 Paramètres… : fréquence de recherche (1 h à 1 semaine), rappel des mises à
-jour non installées, Snap, Flatpak, pilotes, mises à jour progressives cochées
-ou non (décochées par défaut), lancement au démarrage.
+jour non installées, Snap, Flatpak, pilotes, AppImage, mises à jour progressives
+cochées ou non (décochées par défaut), mot de passe demandé ou non, lancement au
+démarrage.
 Fichiers : `~/.config/gestionnaire-maj/reglages.json`,
 `~/.config/autostart/gestionnaire-maj.desktop`, journal de la veille dans
 `~/.cache/gestionnaire-maj/veille.log`.
@@ -57,6 +67,12 @@ Les opérations en administrateur passent par `pkexec` et un petit assistant
 vérifie chaque nom de paquet. Relire la liste des logiciels est permis sans
 mot de passe à la personne devant l'écran ; installer demande le mot de passe
 (gardé quelques minutes).
+
+La case **Ne plus demander le mot de passe** (Paramètres) écrit
+`/etc/polkit-1/rules.d/49-gestionnaire-maj-<compte>.rules` : l'assistant est
+alors permis sans mot de passe à ce compte seul, devant l'ordinateur. Tout
+programme lancé avec ce compte peut alors installer ou retirer des logiciels.
+Décocher la case retire le fichier (la purge du paquet aussi).
 
 ## Fabriquer le paquet
 

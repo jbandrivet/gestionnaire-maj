@@ -90,5 +90,16 @@ exit 0
 PRERM
 chmod 755 "$ROOT/DEBIAN/prerm"
 
+# À la purge, retirer les règles « sans mot de passe » posées depuis les Paramètres
+cat > "$ROOT/DEBIAN/postrm" <<'POSTRM'
+#!/bin/sh
+set -e
+if [ "$1" = "purge" ]; then
+    rm -f /etc/polkit-1/rules.d/49-gestionnaire-maj-*.rules
+fi
+exit 0
+POSTRM
+chmod 755 "$ROOT/DEBIAN/postrm"
+
 dpkg-deb --root-owner-group -Zxz -b "$ROOT" "$DEB"
 echo "$DEB"

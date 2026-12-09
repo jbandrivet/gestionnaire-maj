@@ -18,7 +18,7 @@ pub const ACTION_ACTUALISER: &str = "org.gestionnairemaj.actualiser";
 // ---------------------------------------------------------------------------
 //  Chemins
 // ---------------------------------------------------------------------------
-fn maison() -> PathBuf {
+pub fn maison() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
@@ -116,6 +116,10 @@ pub struct Reglages {
     pub devel: bool,
     /// Cocher aussi les mises à jour progressives (pas encore proposées à tous)
     pub progressives: bool,
+    /// Surveiller les AppImage (Téléchargements, Applications, Bureau…)
+    pub appimage: bool,
+    /// Choix « ne plus demander le mot de passe » (règle polkit posée par l'aide)
+    pub sans_mot_de_passe: bool,
 }
 
 impl Default for Reglages {
@@ -129,6 +133,8 @@ impl Default for Reglages {
             auto_maj_logiciel: true,
             devel: false,
             progressives: false,
+            appimage: true,
+            sans_mot_de_passe: false,
         }
     }
 }
@@ -356,16 +362,18 @@ pub enum Groupe {
     Progressives,
     Snap,
     Flatpak,
+    AppImage,
 }
 
 impl Groupe {
-    pub const TOUS: [Groupe; 6] = [
+    pub const TOUS: [Groupe; 7] = [
         Groupe::Securite,
         Groupe::Recommandees,
         Groupe::Autres,
         Groupe::Progressives,
         Groupe::Snap,
         Groupe::Flatpak,
+        Groupe::AppImage,
     ];
 
     pub fn titre(self) -> &'static str {
@@ -376,6 +384,7 @@ impl Groupe {
             Groupe::Progressives => "Mises à jour progressives (pas encore proposées à tous)",
             Groupe::Snap => "Applications Snap",
             Groupe::Flatpak => "Applications Flatpak",
+            Groupe::AppImage => "Applications AppImage",
         }
     }
 
@@ -386,7 +395,7 @@ impl Groupe {
 
     /// Le système (apt) ou une application à part (Snap, Flatpak) ?
     pub fn est_apt(self) -> bool {
-        !matches!(self, Groupe::Snap | Groupe::Flatpak)
+        !matches!(self, Groupe::Snap | Groupe::Flatpak | Groupe::AppImage)
     }
 }
 
@@ -399,6 +408,9 @@ pub struct Maj {
     pub nouvelle: String,
     pub taille: u64,
     pub groupe: Groupe,
+    /// Chemin du fichier (AppImage seulement)
+    #[serde(default)]
+    pub fichier: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -597,6 +609,7 @@ pub fn chercher_apt(r: &mut Recherche) {
             ancienne,
             nouvelle,
             groupe,
+            fichier: String::new(),
         });
     }
     for (nom, version) in nouveaux {
@@ -636,6 +649,7 @@ pub fn chercher_snap(r: &mut Recherche) {
             nouvelle: c[1].to_string(),
             taille: lire_taille(c[3]),
             groupe: Groupe::Snap,
+            fichier: String::new(),
         });
     }
 }
@@ -665,6 +679,7 @@ pub fn chercher_flatpak(r: &mut Recherche) {
             nouvelle: c.get(2).copied().unwrap_or("").to_string(),
             taille: c.get(3).map(|t| lire_taille(t)).unwrap_or(0),
             groupe: Groupe::Flatpak,
+            fichier: String::new(),
         });
     }
 }
@@ -677,6 +692,9 @@ pub fn chercher_tout(reglages: &Reglages) -> Recherche {
     }
     if reglages.flatpak {
         chercher_flatpak(&mut r);
+    }
+    if reglages.appimage {
+        crate::appimage::chercher(&mut r);
     }
     r.majs.sort_by(|a, b| (a.groupe, &a.nom).cmp(&(b.groupe, &b.nom)));
     r.redemarrage = redemarrage_necessaire();
@@ -806,6 +824,7 @@ pub fn journal_modifications(m: &Maj) -> String {
     match m.groupe {
         Groupe::Snap => return "La liste des modifications n'est pas fournie pour les applications Snap.".into(),
         Groupe::Flatpak => return "La liste des modifications n'est pas fournie pour les applications Flatpak.".into(),
+        Groupe::AppImage => return "La liste des modifications est sur la page de la version (voir l'adresse « Source » dans la description).".into(),
         _ => {}
     }
     let cible = format!("{}={}", sans_arch(&m.nom), m.nouvelle);

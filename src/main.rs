@@ -7,8 +7,10 @@
 //!   gestionnaire-maj --veille      veille de fond lancée avec la session
 //!   gestionnaire-maj --bulle [f]   bulle d'annonce (f = annonce préparée par la veille)
 //!   gestionnaire-maj --lister      liste des mises à jour en JSON
+//!   gestionnaire-maj --maj-appimage f   remplace l'AppImage f par sa nouvelle version
 
 mod app;
+mod appimage;
 mod bulle;
 mod commun;
 mod theme;
@@ -30,6 +32,13 @@ fn main() {
             println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
             Ok(())
         }
+        Some("--maj-appimage") => match args.get(1) {
+            Some(f) => std::process::exit(appimage::installer(f)),
+            None => {
+                eprintln!("Usage : gestionnaire-maj --maj-appimage <fichier>");
+                std::process::exit(2);
+            }
+        },
         Some("--lister-pilotes") => {
             println!("{}", serde_json::to_string_pretty(&commun::chercher_pilotes()).unwrap_or_default());
             Ok(())
