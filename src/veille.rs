@@ -103,16 +103,16 @@ fn cycle(premier: bool) {
     }
     let r = chercher_tout(&reg);
     let mut etat = EtatVeille::charger();
-    let cles = r.cles();
+    let cles = r.cles(reg.progressives);
     let mut annonce = Annonce::default();
     if cles.is_empty() {
         etat.signales.clear();
     } else {
         let nouvelles = cles.iter().any(|c| !etat.signales.contains(c));
         if premier || nouvelles || maintenant.saturating_sub(etat.t_signal) >= reg.rappel_h as u64 * 3600 {
-            annonce.nombre = r.majs.iter().filter(|m| m.groupe.coche_defaut()).count();
+            annonce.nombre = r.majs.iter().filter(|m| m.groupe.coche_defaut(reg.progressives)).count();
             annonce.securite = r.majs.iter().filter(|m| m.groupe == Groupe::Securite).count();
-            annonce.taille = r.majs.iter().filter(|m| m.groupe.coche_defaut()).map(|m| m.taille).sum::<u64>() + r.taille_nouveaux;
+            annonce.taille = r.majs.iter().filter(|m| m.groupe.coche_defaut(reg.progressives)).map(|m| m.taille).sum::<u64>() + r.taille_nouveaux;
         }
     }
     if reg.pilotes && maintenant.saturating_sub(etat.t_recherche_pilotes) >= 12 * 3600 {

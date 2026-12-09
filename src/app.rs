@@ -260,7 +260,8 @@ impl Appli {
             match m {
                 Msg::Recherche(r) => {
                     let tout = std::env::var_os("GMAJ_TOUT_COCHER").is_some();
-                    self.coche = r.majs.iter().map(|m| tout || m.groupe.coche_defaut()).collect();
+                    let prog = self.reglages.progressives;
+                    self.coche = r.majs.iter().map(|m| tout || m.groupe.coche_defaut(prog)).collect();
                     self.selection = if self.desc_ouverte && !r.majs.is_empty() { Some(0) } else { None };
                     self.occupe = None;
                     if self.demande_version && r.nouvelle_version.is_some() {
@@ -1155,6 +1156,12 @@ impl Appli {
                 theme::case(ui, &mut self.reglages.snap, "Les applications Snap");
                 theme::case(ui, &mut self.reglages.flatpak, "Les applications Flatpak");
                 theme::case(ui, &mut self.reglages.pilotes, "Les pilotes recommandés pour mon matériel");
+            });
+            ui.add_space(10.0);
+            ui.label(RichText::new("Mises à jour cochées d'office").font(theme::police_gras(13.0)));
+            ui.indent("r4", |ui| {
+                theme::case(ui, &mut self.reglages.progressives, "Cocher aussi les mises à jour progressives");
+                ui.label(RichText::new("Ubuntu les donne d'abord à une partie des ordinateurs, puis à tous si rien ne casse.").color(GRIS).size(11.5));
             });
             ui.add_space(10.0);
             ui.label(RichText::new("Ce logiciel").font(theme::police_gras(13.0)));

@@ -22,9 +22,9 @@ impl Annonce {
         let reg = Reglages::charger();
         let r = chercher_tout(&reg);
         let mut a = Annonce {
-            nombre: r.majs.iter().filter(|m| m.groupe.coche_defaut()).count(),
+            nombre: r.majs.iter().filter(|m| m.groupe.coche_defaut(reg.progressives)).count(),
             securite: r.majs.iter().filter(|m| m.groupe == Groupe::Securite).count(),
-            taille: r.majs.iter().filter(|m| m.groupe.coche_defaut()).map(|m| m.taille).sum(),
+            taille: r.majs.iter().filter(|m| m.groupe.coche_defaut(reg.progressives)).map(|m| m.taille).sum(),
             pilotes: Vec::new(),
             version: r.nouvelle_version.as_ref().map(|v| v.titre()),
         };

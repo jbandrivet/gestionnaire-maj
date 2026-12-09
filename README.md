@@ -8,7 +8,7 @@ Mises à jour et pilotes au look Ubuntu « Human » de 2008, écrit en Rust (egu
 
 Téléchargez le fichier `.deb` de la [dernière version](https://github.com/jbandrivet/gestionnaire-maj/releases/latest), puis :
 
-    sudo apt install ./gestionnaire-maj_1.3.0_amd64.deb
+    sudo apt install ./gestionnaire-maj_1.4.0_amd64.deb
 
 Puis : menu des applications → **Gestionnaire de mises à jour**.
 
@@ -42,7 +42,8 @@ Puis : menu des applications → **Gestionnaire de mises à jour**.
 ## Réglages
 
 Paramètres… : fréquence de recherche (1 h à 1 semaine), rappel des mises à
-jour non installées, Snap, Flatpak, pilotes, lancement au démarrage.
+jour non installées, Snap, Flatpak, pilotes, mises à jour progressives cochées
+ou non (décochées par défaut), lancement au démarrage.
 Fichiers : `~/.config/gestionnaire-maj/reglages.json`,
 `~/.config/autostart/gestionnaire-maj.desktop`, journal de la veille dans
 `~/.cache/gestionnaire-maj/veille.log`.

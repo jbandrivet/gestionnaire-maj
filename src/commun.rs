@@ -114,6 +114,8 @@ pub struct Reglages {
     pub auto_maj_logiciel: bool,
     /// Proposer aussi les versions d'Ubuntu en développement
     pub devel: bool,
+    /// Cocher aussi les mises à jour progressives (pas encore proposées à tous)
+    pub progressives: bool,
 }
 
 impl Default for Reglages {
@@ -126,6 +128,7 @@ impl Default for Reglages {
             pilotes: true,
             auto_maj_logiciel: true,
             devel: false,
+            progressives: false,
         }
     }
 }
@@ -373,8 +376,9 @@ impl Groupe {
         }
     }
 
-    pub fn coche_defaut(self) -> bool {
-        self != Groupe::Progressives
+    /// Cochée d'office ? Les progressives seulement si le réglage le demande.
+    pub fn coche_defaut(self, progressives: bool) -> bool {
+        progressives || self != Groupe::Progressives
     }
 
     /// Le système (apt) ou une application à part (Snap, Flatpak) ?
@@ -411,11 +415,11 @@ pub struct Recherche {
 
 impl Recherche {
     /// Clés « nom=version » des mises à jour proposées d'office (pour la veille).
-    pub fn cles(&self) -> Vec<String> {
+    pub fn cles(&self, progressives: bool) -> Vec<String> {
         let mut v: Vec<String> = self
             .majs
             .iter()
-            .filter(|m| m.groupe.coche_defaut())
+            .filter(|m| m.groupe.coche_defaut(progressives))
             .map(|m| format!("{}={}", m.nom, m.nouvelle))
             .collect();
         v.sort();
@@ -1200,5 +1204,20 @@ pub fn auto_maj_silencieuse() -> Result<String, String> {
         Ok(v)
     } else {
         Err(texte.lines().rev().find(|l| !l.trim().is_empty() && !l.starts_with("@@")).unwrap_or("échec").to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests_progressives {
+    use super::*;
+
+    #[test]
+    fn progressives_selon_reglage() {
+        assert!(!Groupe::Progressives.coche_defaut(false));
+        assert!(Groupe::Progressives.coche_defaut(true));
+        assert!(Groupe::Securite.coche_defaut(false));
+        // un ancien fichier de réglages sans le champ garde le comportement d'avant
+        let r: Reglages = serde_json::from_str(r#"{"intervalle_h": 6}"#).unwrap();
+        assert!(!r.progressives);
     }
 }
