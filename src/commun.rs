@@ -2,7 +2,7 @@
 //! lancement au démarrage, recherche des mises à jour et des pilotes.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -120,7 +120,16 @@ pub struct Reglages {
     pub appimage: bool,
     /// Choix « ne plus demander le mot de passe » (règle polkit posée par l'aide)
     pub sans_mot_de_passe: bool,
+    /// Rythme choisi pour une application (clé de `Maj::cle`) : nombre de jours entre
+    /// deux mises à jour, ou `JAMAIS`. Absente = à chaque version.
+    pub frequences: BTreeMap<String, u32>,
 }
+
+pub const CHAQUE_VERSION: u32 = 0;
+pub const JAMAIS: u32 = u32::MAX;
+pub const FREQUENCES: [(u32, &str); 4] =
+    [(CHAQUE_VERSION, "à chaque version"), (7, "une fois par semaine"), (30, "une fois par mois"), (JAMAIS, "jamais")];
+
 
 impl Default for Reglages {
     fn default() -> Self {
@@ -135,6 +144,7 @@ impl Default for Reglages {
             progressives: false,
             appimage: true,
             sans_mot_de_passe: false,
+            frequences: BTreeMap::new(),
         }
     }
 }
@@ -145,6 +155,36 @@ impl Reglages {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
+    }
+
+    pub fn frequence(&self, cle: &str) -> u32 {
+        self.frequences.get(cle).copied().unwrap_or(CHAQUE_VERSION)
+    }
+
+    pub fn regler_frequence(&mut self, cle: &str, f: u32) {
+        if f == CHAQUE_VERSION {
+            self.frequences.remove(cle);
+        } else {
+            self.frequences.insert(cle.to_string(), f);
+        }
+    }
+
+    /// Cette mise à jour attend-elle encore, d'après le rythme choisi ?
+    pub fn attente(&self, m: &Maj, maintenant: u64) -> Attente {
+        match self.frequence(&m.cle) {
+            _ if m.cle.is_empty() => Attente::Non,
+            CHAQUE_VERSION => Attente::Non,
+            JAMAIS => Attente::Toujours,
+            jours => {
+                let fin = m.t_installe + jours as u64 * 86400;
+                // date inconnue ou dans le futur (horloge déréglée) : ne pas bloquer
+                if m.t_installe == 0 || m.t_installe > maintenant || fin <= maintenant {
+                    Attente::Non
+                } else {
+                    Attente::Jusqu(fin)
+                }
+            }
+        }
     }
 
     pub fn enregistrer(&self) {
@@ -411,11 +451,69 @@ pub struct Maj {
     /// Chemin du fichier (AppImage seulement)
     #[serde(default)]
     pub fichier: String,
+    /// Application réglable à part (« appimage:auteur/dépôt », « snap:nom »,
+    /// « flatpak:identifiant ») ; vide pour les paquets du système.
+    #[serde(default)]
+    pub cle: String,
+    /// Date d'installation de la version actuelle (0 = inconnue)
+    #[serde(default)]
+    pub t_installe: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Attente {
+    Non,
+    Jusqu(u64),
+    Toujours,
+}
+
+/// Nom court d'une application d'après sa clé.
+pub fn nom_de_cle(cle: &str) -> &str {
+    let n = cle.split_once(':').map(|(_, n)| n).unwrap_or(cle);
+    n.rsplit('/').next().unwrap_or(n)
+}
+
+/// Date d'un fichier ou d'un lien (sans suivre le lien lui-même).
+pub fn date_fichier(p: &Path) -> u64 {
+    fs::symlink_metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Date d'installation d'une application Flatpak (None : pas une application).
+fn date_flatpak(id: &str) -> Option<u64> {
+    let maison = std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share/flatpak/app"));
+    [Some(Path::new("/var/lib/flatpak/app").to_path_buf()), maison]
+        .into_iter()
+        .flatten()
+        .map(|d| date_fichier(&d.join(id).join("current/active")))
+        .max()
+        .filter(|t| *t > 0)
+}
+
+/// « 1er janvier »
+pub fn date_courte(t: u64) -> String {
+    const MOIS: [&str; 12] = [
+        "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre",
+    ];
+    let s = t as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&s, &mut tm) }.is_null() {
+        return String::new();
+    }
+    let jour = if tm.tm_mday == 1 { "1er".to_string() } else { tm.tm_mday.to_string() };
+    format!("{jour} {}", MOIS[tm.tm_mon.clamp(0, 11) as usize])
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Recherche {
     pub majs: Vec<Maj>,
+    /// Mises à jour mises de côté par le rythme choisi pour l'application
+    #[serde(default)]
+    pub reportees: Vec<Maj>,
     /// Paquets nouveaux qu'il faudra installer (nouveau noyau…)
     pub nouveaux: Vec<String>,
     /// Paquets qui seront retirés
@@ -429,6 +527,14 @@ pub struct Recherche {
 }
 
 impl Recherche {
+    /// Met de côté ce que le rythme choisi fait attendre.
+    pub fn reporter(&mut self, reglages: &Reglages, maintenant: u64) {
+        let (gardees, reportees) =
+            std::mem::take(&mut self.majs).into_iter().partition(|m| reglages.attente(m, maintenant) == Attente::Non);
+        self.majs = gardees;
+        self.reportees.extend::<Vec<Maj>>(reportees);
+    }
+
     /// Clés « nom=version » des mises à jour proposées d'office (pour la veille).
     pub fn cles(&self, progressives: bool) -> Vec<String> {
         let mut v: Vec<String> = self
@@ -610,6 +716,8 @@ pub fn chercher_apt(r: &mut Recherche) {
             nouvelle,
             groupe,
             fichier: String::new(),
+            cle: String::new(),
+            t_installe: 0,
         });
     }
     for (nom, version) in nouveaux {
@@ -650,6 +758,8 @@ pub fn chercher_snap(r: &mut Recherche) {
             taille: lire_taille(c[3]),
             groupe: Groupe::Snap,
             fichier: String::new(),
+            cle: format!("snap:{}", c[0]),
+            t_installe: date_fichier(&Path::new("/snap").join(c[0]).join("current")),
         });
     }
 }
@@ -671,6 +781,7 @@ pub fn chercher_flatpak(r: &mut Recherche) {
             continue;
         }
         let nom_lisible = c.get(1).copied().unwrap_or(c[0]);
+        let date = date_flatpak(c[0]);
         r.majs.push(Maj {
             nom: c[0].to_string(),
             resume: format!("Application « {nom_lisible} »"),
@@ -680,6 +791,8 @@ pub fn chercher_flatpak(r: &mut Recherche) {
             taille: c.get(3).map(|t| lire_taille(t)).unwrap_or(0),
             groupe: Groupe::Flatpak,
             fichier: String::new(),
+            cle: if date.is_some() { format!("flatpak:{}", c[0]) } else { String::new() },
+            t_installe: date.unwrap_or(0),
         });
     }
 }
@@ -697,6 +810,7 @@ pub fn chercher_tout(reglages: &Reglages) -> Recherche {
         crate::appimage::chercher(&mut r);
     }
     r.majs.sort_by(|a, b| (a.groupe, &a.nom).cmp(&(b.groupe, &b.nom)));
+    r.reporter(reglages, maintenant());
     r.redemarrage = redemarrage_necessaire();
     r.age_listes = age_listes();
     r.nouvelle_version = chercher_nouvelle_version(reglages.devel);
@@ -1310,5 +1424,44 @@ mod tests_pilotes_recents {
             .is_empty());
         // seul le pilote intégré : c'est le cas « absent », pas « plus récent »
         assert!(carte(vec![pil("nvidia-driver-580", true, false)]).recommandes_plus_recents().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod essai_frequences {
+    use super::*;
+
+    fn maj(cle: &str, t: u64) -> Maj {
+        Maj {
+            nom: cle.into(), resume: String::new(), description: String::new(), ancienne: "1".into(), nouvelle: "2".into(),
+            taille: 0, groupe: Groupe::AppImage, fichier: String::new(), cle: cle.into(), t_installe: t,
+        }
+    }
+
+    #[test]
+    fn rythme_par_application() {
+        let j = 86400;
+        let t = 1000 * j;
+        let mut g = Reglages::default();
+        g.regler_frequence("appimage:a/hebdo", 7);
+        g.regler_frequence("snap:non", JAMAIS);
+        let hebdo = |d: u64| g.attente(&maj("appimage:a/hebdo", d), t);
+        assert_eq!(hebdo(t - 6 * j), Attente::Jusqu(t + j));
+        assert_eq!(hebdo(t - 7 * j), Attente::Non);
+        assert_eq!(hebdo(0), Attente::Non);
+        assert_eq!(hebdo(t + j), Attente::Non);
+        assert_eq!(g.attente(&maj("snap:non", 0), t), Attente::Toujours);
+        assert_eq!(g.attente(&maj("snap:autre", t), t), Attente::Non);
+        let mut r = Recherche { majs: vec![maj("appimage:a/hebdo", t - j), maj("snap:autre", t), maj("", t)], ..Default::default() };
+        r.reporter(&g, t);
+        assert_eq!((r.majs.len(), r.reportees.len()), (2, 1));
+        assert_eq!(r.cles(true).len(), 2);
+        // aller-retour du fichier de réglages, et ancien fichier sans la rubrique
+        let relu: Reglages = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!(relu, g);
+        assert!(serde_json::from_str::<Reglages>("{\"snap\":true}").unwrap().frequences.is_empty());
+        g.regler_frequence("snap:non", CHAQUE_VERSION);
+        assert_eq!(g.frequences.len(), 1);
+        assert_eq!(nom_de_cle("appimage:tangency-labs/solidcraft"), "solidcraft");
     }
 }

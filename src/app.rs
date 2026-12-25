@@ -502,7 +502,8 @@ impl Appli {
         let normales: Vec<&Maj> = r.majs.iter().filter(|m| m.groupe.est_apt() && m.groupe != Groupe::Progressives).collect();
         let normales_choisies = choisis(&|m| m.groupe.est_apt() && m.groupe != Groupe::Progressives);
         let progressives = choisis(&|m| m.groupe == Groupe::Progressives);
-        let snaps_tous: Vec<&Maj> = r.majs.iter().filter(|m| m.groupe == Groupe::Snap).collect();
+        // ceux mis de côté comptent aussi : sans noms, l'aide mettrait tous les Snap à jour
+        let snaps_tous: Vec<&Maj> = r.majs.iter().chain(&r.reportees).filter(|m| m.groupe == Groupe::Snap).collect();
         let snaps = choisis(&|m| m.groupe == Groupe::Snap);
         let flatpaks = choisis(&|m| m.groupe == Groupe::Flatpak);
         let appimages = choisis(&|m| m.groupe == Groupe::AppImage);
@@ -801,6 +802,19 @@ impl Appli {
                         .on_hover_text(r.supprimes.join(", "));
                 }
             });
+            if !r.reportees.is_empty() {
+                let t: Vec<String> = r
+                    .reportees
+                    .iter()
+                    .map(|m| match self.reglages.attente(m, maintenant()) {
+                        Attente::Jusqu(t) => format!("{} {} (le {})", nom_de_cle(&m.cle), m.nouvelle, date_courte(t)),
+                        Attente::Toujours => format!("{} (jamais)", nom_de_cle(&m.cle)),
+                        Attente::Non => format!("{} {}", nom_de_cle(&m.cle), m.nouvelle),
+                    })
+                    .collect();
+                ui.add(egui::Label::new(RichText::new(format!("Mises de côté : {}", t.join(", "))).color(GRIS)).wrap())
+                    .on_hover_text("Le rythme de chaque application se change dans « Paramètres… ».");
+            }
             if r.redemarrage {
                 ui.horizontal(|ui| {
                     theme::icone(ui, Icone::Redemarrer, 18.0);
@@ -825,6 +839,7 @@ impl Appli {
                 ui.selectable_value(&mut v, 1, "Description");
             });
             self.vue_desc = v;
+            self.choix_frequence(ui);
             let texte = self.texte_description();
             theme::cadre_blanc().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -854,6 +869,38 @@ impl Appli {
             });
         });
         ui.add_space(4.0);
+    }
+
+    /// « Proposer cette application : à chaque version / une fois par semaine… »
+    fn choix_frequence(&mut self, ui: &mut Ui) {
+        let Some(i) = self.selection else { return };
+        let Some(m) = self.recherche.as_ref().and_then(|r| r.majs.get(i)).cloned() else { return };
+        if m.cle.is_empty() || self.travail.is_some() || self.occupe.is_some() {
+            return;
+        }
+        let avant = self.reglages.frequence(&m.cle);
+        let mut f = avant;
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.label(format!("Mettre à jour {} :", nom_de_cle(&m.cle)));
+            choix(ui, "frequence", &mut f, &FREQUENCES);
+        });
+        if f == avant {
+            return;
+        }
+        self.reglages.regler_frequence(&m.cle, f);
+        self.reglages.enregistrer();
+        // mettre de côté tout de suite, sans perdre les autres cases
+        let t = maintenant();
+        let Some(r) = self.recherche.as_mut() else { return };
+        let garde: Vec<bool> = r.majs.iter().map(|m| self.reglages.attente(m, t) == Attente::Non).collect();
+        if garde.iter().all(|g| *g) {
+            return;
+        }
+        let mut g = garde.iter();
+        self.coche.retain(|_| *g.next().unwrap_or(&true));
+        r.reporter(&self.reglages, t);
+        self.selection = None;
     }
 
     fn texte_description(&mut self) -> String {
@@ -1167,59 +1214,74 @@ impl Appli {
                 ui.label(RichText::new("Paramètres").font(theme::police_gras(16.0)));
             });
             ui.add_space(10.0);
-            ui.label(RichText::new("Recherche automatique").font(theme::police_gras(13.0)));
-            egui::Grid::new("grille_reglages").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                ui.label("    Rechercher les mises à jour :");
-                choix(ui, "intervalle", &mut self.reglages.intervalle_h, &[(1, "toutes les heures"), (3, "toutes les 3 heures"), (6, "toutes les 6 heures"), (24, "tous les jours"), (168, "chaque semaine")]);
-                ui.end_row();
-                ui.label("    Me rappeler celles non installées :");
-                choix(ui, "rappel", &mut self.reglages.rappel_h, &[(4, "toutes les 4 heures"), (24, "tous les jours"), (72, "tous les 3 jours"), (168, "chaque semaine")]);
-                ui.end_row();
-            });
-            ui.add_space(10.0);
-            ui.label(RichText::new("Ce qu'il faut surveiller").font(theme::police_gras(13.0)));
-            ui.indent("r1", |ui| {
-                theme::case(ui, &mut self.reglages.snap, "Les applications Snap");
-                theme::case(ui, &mut self.reglages.flatpak, "Les applications Flatpak");
-                theme::case(ui, &mut self.reglages.pilotes, "Les pilotes recommandés pour mon matériel");
-                theme::case(ui, &mut self.reglages.appimage, "Les applications AppImage (Téléchargements, Applications, Bureau…)");
-            });
-            ui.add_space(10.0);
-            ui.label(RichText::new("Mises à jour cochées d'office").font(theme::police_gras(13.0)));
-            ui.indent("r4", |ui| {
-                theme::case(ui, &mut self.reglages.progressives, "Cocher aussi les mises à jour progressives");
-                ui.label(RichText::new("Ubuntu les donne d'abord à une partie des ordinateurs, puis à tous si rien ne casse.").color(GRIS).size(11.5));
-            });
-            ui.add_space(10.0);
-            ui.label(RichText::new("Mot de passe").font(theme::police_gras(13.0)));
-            ui.indent("r5", |ui| {
-                let mut v = self.reglages.sans_mot_de_passe;
-                let rep = ui.add_enabled_ui(!self.mdp_en_cours, |ui| {
-                    theme::case(ui, &mut v, "Ne plus demander le mot de passe pour installer les mises à jour et les pilotes")
+            // la fenêtre peut être petite : le contenu défile, « Fermer » reste visible
+            let haut = (ctx.content_rect().height() - 170.0).max(160.0);
+            egui::ScrollArea::vertical().id_salt("reglages_defil").max_height(haut).show(ui, |ui| {
+                ui.label(RichText::new("Recherche automatique").font(theme::police_gras(13.0)));
+                egui::Grid::new("grille_reglages").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                    ui.label("    Rechercher les mises à jour :");
+                    choix(ui, "intervalle", &mut self.reglages.intervalle_h, &[(1, "toutes les heures"), (3, "toutes les 3 heures"), (6, "toutes les 6 heures"), (24, "tous les jours"), (168, "chaque semaine")]);
+                    ui.end_row();
+                    ui.label("    Me rappeler celles non installées :");
+                    choix(ui, "rappel", &mut self.reglages.rappel_h, &[(4, "toutes les 4 heures"), (24, "tous les jours"), (72, "tous les 3 jours"), (168, "chaque semaine")]);
+                    ui.end_row();
                 });
-                if rep.inner.changed() {
-                    self.changer_mot_de_passe(v);
+                ui.add_space(10.0);
+                ui.label(RichText::new("Ce qu'il faut surveiller").font(theme::police_gras(13.0)));
+                ui.indent("r1", |ui| {
+                    theme::case(ui, &mut self.reglages.snap, "Les applications Snap");
+                    theme::case(ui, &mut self.reglages.flatpak, "Les applications Flatpak");
+                    theme::case(ui, &mut self.reglages.pilotes, "Les pilotes recommandés pour mon matériel");
+                    theme::case(ui, &mut self.reglages.appimage, "Les applications AppImage (Téléchargements, Applications, Bureau…)");
+                });
+                if !self.reglages.frequences.is_empty() {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Rythme choisi par application").font(theme::police_gras(13.0)));
+                    egui::Grid::new("grille_rythmes").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                        for (cle, f) in self.reglages.frequences.iter_mut() {
+                            ui.label(format!("    {} :", nom_de_cle(cle))).on_hover_text(cle.as_str());
+                            choix(ui, cle, f, &FREQUENCES);
+                            ui.end_row();
+                        }
+                    });
                 }
-                let note = if self.mdp_en_cours {
-                    "Confirmez avec votre mot de passe dans la fenêtre qui s'ouvre (une dernière fois)."
-                } else {
-                    "Le mot de passe est demandé une dernière fois pour valider ce choix. Ensuite, tout programme lancé avec votre compte pourra installer ou retirer des logiciels sans vous le demander."
-                };
-                ui.add(egui::Label::new(RichText::new(note).color(GRIS).size(11.5)).wrap());
-            });
-            ui.add_space(10.0);
-            ui.label(RichText::new("Ce logiciel").font(theme::police_gras(13.0)));
-            ui.indent("r3", |ui| {
-                theme::case(ui, &mut self.reglages.auto_maj_logiciel, "Le mettre à jour automatiquement depuis GitHub");
-                ui.label(RichText::new("Le choix des nouvelles versions d'Ubuntu est dans l'onglet « Mise à niveau ».").color(GRIS).size(11.5));
-            });
-            ui.add_space(10.0);
-            ui.label(RichText::new("Démarrage").font(theme::police_gras(13.0)));
-            ui.indent("r2", |ui| {
-                let mut d = self.demarrage;
-                if theme::case(ui, &mut d, "Lancer au démarrage de l'ordinateur et me prévenir par une bulle").changed() {
-                    self.changer_demarrage(d);
-                }
+                ui.add_space(10.0);
+                ui.label(RichText::new("Mises à jour cochées d'office").font(theme::police_gras(13.0)));
+                ui.indent("r4", |ui| {
+                    theme::case(ui, &mut self.reglages.progressives, "Cocher aussi les mises à jour progressives");
+                    ui.label(RichText::new("Ubuntu les donne d'abord à une partie des ordinateurs, puis à tous si rien ne casse.").color(GRIS).size(11.5));
+                });
+                ui.add_space(10.0);
+                ui.label(RichText::new("Mot de passe").font(theme::police_gras(13.0)));
+                ui.indent("r5", |ui| {
+                    let mut v = self.reglages.sans_mot_de_passe;
+                    let rep = ui.add_enabled_ui(!self.mdp_en_cours, |ui| {
+                        theme::case(ui, &mut v, "Ne plus demander le mot de passe pour installer les mises à jour et les pilotes")
+                    });
+                    if rep.inner.changed() {
+                        self.changer_mot_de_passe(v);
+                    }
+                    let note = if self.mdp_en_cours {
+                        "Confirmez avec votre mot de passe dans la fenêtre qui s'ouvre (une dernière fois)."
+                    } else {
+                        "Le mot de passe est demandé une dernière fois pour valider ce choix. Ensuite, tout programme lancé avec votre compte pourra installer ou retirer des logiciels sans vous le demander."
+                    };
+                    ui.add(egui::Label::new(RichText::new(note).color(GRIS).size(11.5)).wrap());
+                });
+                ui.add_space(10.0);
+                ui.label(RichText::new("Ce logiciel").font(theme::police_gras(13.0)));
+                ui.indent("r3", |ui| {
+                    theme::case(ui, &mut self.reglages.auto_maj_logiciel, "Le mettre à jour automatiquement depuis GitHub");
+                    ui.label(RichText::new("Le choix des nouvelles versions d'Ubuntu est dans l'onglet « Mise à niveau ».").color(GRIS).size(11.5));
+                });
+                ui.add_space(10.0);
+                ui.label(RichText::new("Démarrage").font(theme::police_gras(13.0)));
+                ui.indent("r2", |ui| {
+                    let mut d = self.demarrage;
+                    if theme::case(ui, &mut d, "Lancer au démarrage de l'ordinateur et me prévenir par une bulle").changed() {
+                        self.changer_demarrage(d);
+                    }
+                });
             });
             ui.add_space(14.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1229,6 +1291,7 @@ impl Appli {
             });
         });
         if fermer {
+            self.reglages.frequences.retain(|_, f| *f != CHAQUE_VERSION);
             self.reglages.enregistrer();
             self.reglages_ouverts = false;
             self.lancer_recherche(false);

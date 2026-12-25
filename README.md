@@ -27,6 +27,11 @@ Puis : menu des applications → **Gestionnaire de mises à jour**.
   passe), vérifié par son empreinte quand elle est publiée, l'ancien part à la
   corbeille et les raccourcis qui le lançaient sont corrigés. Une seule copie
   par logiciel et par dossier est mise à jour : la plus récente.
+- **Rythme par application** (AppImage, Snap, Flatpak) : à chaque version, une
+  fois par semaine, une fois par mois ou jamais. Le choix se fait dans la
+  description de la mise à jour, et se change dans Paramètres. Le délai part de
+  la date d'installation de la version en place ; ce qui attend est rappelé en
+  gris sous la liste. (Snap met aussi à jour ses applications de son côté.)
 - **Pilotes** : pilotes recommandés pour le matériel (via `ubuntu-drivers`),
   bouton Activer / Désactiver, et tableau du matériel avec le pilote utilisé.
   La bulle prévient aussi quand Ubuntu recommande une branche plus récente

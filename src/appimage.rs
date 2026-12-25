@@ -45,6 +45,14 @@ enum Source {
 }
 
 impl Source {
+    /// Clé stable d'une version à l'autre, pour les réglages.
+    fn cle_application(&self) -> String {
+        match self {
+            Source::GitHub { depot, .. } => format!("appimage:{depot}"),
+            Source::Zsync(u) => format!("appimage:{u}"),
+        }
+    }
+
     fn cle(&self) -> String {
         match self {
             Source::GitHub { depot, tag, modele } => format!("gh|{depot}|{tag}|{modele}"),
@@ -507,6 +515,8 @@ pub fn chercher(r: &mut Recherche) {
             taille: d.taille,
             groupe: Groupe::AppImage,
             fichier: l.chemin.display().to_string(),
+            cle: l.source.cle_application(),
+            t_installe: date_fichier(&l.chemin),
         });
     }
 }
